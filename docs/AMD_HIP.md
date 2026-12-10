@@ -595,12 +595,14 @@ Other gfx103x and RDNA2-adjacent cards (community reports):
 
 On Windows, setup's ready-made engine runs an RX 6800 beside a 780M iGPU (HIP numbers the RX 6800 as 1).
 
-## RX 7900 XT and RX 6700 XT: the opt-in `STRATA_RDNA23` path
+## RX 7900 XT and the Navi 22 cards: the opt-in `STRATA_RDNA23` path
 
 `STRATA_RDNA23=1` turns on a set of speed changes measured on an RX 7900 XT (gfx1100) and an RX 6700 XT (gfx1031) with a Zen 5
-host (AVX-512). It is off by default; unset or `0`, the engine runs as without it. It applies only to those two cards: the card
-must name itself "RX 7900 XT" or "RX 6700 XT" (an XTX, a GRE, an RX 6750 XT or a laptop chip with the same PCI ID is refused; the
-PCI ID counts only when the driver reports no model name). Any other card, NVIDIA included, prints one refusal line and runs the
+host (AVX-512). It is off by default; unset or `0`, the engine runs as without it. It applies to the RX 7900 XT and to the three
+desktop Navi 22 cards, which are one chip with parts turned off: the RX 6700 XT, the RX 6750 XT (the same 40 CUs and 12 GB at higher
+clocks) and the RX 6700 (36 CUs, 10 GB). The RX 6750 XT and the RX 6700 take the RX 6700 XT's paths; the numbers below were not
+measured on them. The card must name itself "RX 7900 XT", "RX 6700 XT", "RX 6750 XT" or "RX 6700" (an XTX, a GRE or a laptop chip
+with the same PCI ID is refused; the PCI ID counts only when the driver reports no model name). Any other card, NVIDIA included, prints one refusal line and runs the
 default paths. The CPU parts (the AVX-512 expert rows and the q4lite CPU expert pool) run only on a CPU with AVX-512; an AVX2 CPU
 keeps the default CPU code.
 
