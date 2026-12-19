@@ -29,6 +29,9 @@
 #   STRATA_COMPONENTS_DIR=<auto>      the component folder (default: ${XDG_DATA_HOME:-~/.local/share}/strata/components)
 #   VARIANT=native                    the shape package folders' variant word
 #   PIN=1                             0: install the shape packages without switching to them (add-build always switches)
+#   CLEANUP=ask                       after an install, the OLDER local packages this script made for the same engine (never a
+#                                     released one, never the one just installed, never one a running model uses): ask | yes | no.
+#                                     `ask` asks once in a terminal (default no) and only lists them when there is none
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -37,6 +40,8 @@ BUILD_OUT=${BUILD_OUT:-$SRC/build/hip-native}
 COMPONENTS=${STRATA_COMPONENTS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/strata/components}
 VARIANT=${VARIANT:-native}
 PIN=${PIN:-1}
+CLEANUP=${CLEANUP:-ask}
+case "$CLEANUP" in ask|yes|no) ;; *) echo "install-strata-hip-native: CLEANUP must be ask, yes or no (not '$CLEANUP')" >&2; exit 1 ;; esac
 PLATFORM=linux-x86_64
 EXPLICIT=${TARGETS:+1}
 TARGETS=${TARGETS:-flash_next q4_lite inkling hy4}
@@ -156,6 +161,7 @@ esac
 
 [ -n "$ARCHS" ] || die "no build in $BUILD_OUT (no CMakeCache.txt with the GPU archs): run ./build-strata-hip-native.sh first"
 INSTALLED=()
+KEPT=()   # family|folder of its packages|package just installed|name pattern of this script's packages
 
 # ============================================================================================== the Strata engine (flash_next)
 install_flash_next() {
@@ -178,6 +184,7 @@ install_flash_next() {
   strata components add-build "$stage" --components-dir "$COMPONENTS" ||
     die "add-build refused the engine (a model running? \`strata launch --stop\` first)"
   INSTALLED+=("Strata engine $folder")
+  KEPT+=("qwen|$ENGINES|$folder|*-hip-local")
 }
 
 # ============================================================================================== a shape's engine
@@ -246,6 +253,50 @@ PY
       die "the switch to $folder was refused (a model running? \`strata launch --stop\` and run this again)"
   fi
   INSTALLED+=("$shape engine $folder")
+  KEPT+=("shape:$shape|$dir|$folder|*-hip-$VARIANT-local")
+}
+
+# ============================================================================================== older local packages
+# For each engine just installed: the other local packages this script made for it (same name pattern), oldest first.
+# Released packages never match the patterns (they carry no `-local`), and the update feed keeps their count itself.
+cleanup_old() {
+  local entry family dir keep pattern f
+  local -a old_family=() old_dir=() old_name=() busy=()
+  for entry in "${KEPT[@]}"; do
+    IFS='|' read -r family dir keep pattern <<<"$entry"
+    [ -d "$dir" ] || continue
+    while IFS= read -r f; do
+      [ -n "$f" ] && [ "$f" != "$keep" ] || continue
+      if in_use "$dir/$f"; then busy+=("$f"); continue; fi
+      old_family+=("$family"); old_dir+=("$dir"); old_name+=("$f")
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name "$pattern" -printf '%f\n' | sort -V)
+  done
+  [ ${#busy[@]} -eq 0 ] || printf '   (kept, a running model uses it: %s)\n' "${busy[@]}"
+  [ ${#old_name[@]} -gt 0 ] || return 0
+  say "older local packages (the ones just installed stay)"
+  local i; for i in "${!old_name[@]}"; do echo "   ${old_dir[$i]}/${old_name[$i]}"; done
+  local go=$CLEANUP
+  if [ "$go" = ask ]; then
+    if [ -t 0 ] && [ -t 1 ]; then
+      local answer=""
+      read -r -p "Remove these ${#old_name[@]} older local package(s)? [y/N] " answer || answer=""
+      case "$answer" in y|Y|yes|YES) go=yes ;; *) go=no ;; esac
+    else
+      echo "   (not a terminal: nothing removed; CLEANUP=yes removes them on the next install)"
+      return 0
+    fi
+  fi
+  [ "$go" = yes ] || { echo "   kept"; return 0; }
+  for i in "${!old_name[@]}"; do
+    if [ "${old_family[$i]}" = qwen ]; then
+      strata components remove "${old_name[$i]}" --family qwen --components-dir "$COMPONENTS" >/dev/null ||
+        { echo "   could not remove ${old_name[$i]} (strata components remove refused it)"; continue; }
+    else
+      in_use "${old_dir[$i]}/${old_name[$i]}" && { echo "   kept ${old_name[$i]}: a model started from it meanwhile"; continue; }
+      rm -rf "${old_dir[$i]:?}/${old_name[$i]:?}"
+    fi
+    echo "   removed ${old_name[$i]}"
+  done
 }
 
 want flash_next && install_flash_next
@@ -261,6 +312,8 @@ if [ ${#INSTALLED[@]} -eq 0 ]; then
   exit 1
 fi
 printf 'Installed and in use:\n'; printf '  - %s\n' "${INSTALLED[@]}"
+cleanup_old
+echo
 cat <<EOF
 \`strata launch\` and the app start these for their models from now on.
   - The RX 6700 / 6700 XT / 6750 XT / 7900 XT paths are opt-in: start with STRATA_RDNA23=1 in the environment
