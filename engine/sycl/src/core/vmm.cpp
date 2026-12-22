@@ -103,6 +103,7 @@ const L0VmmState& state() {
 }  // namespace
 
 bool vmm_available() { return state().ok; }
+bool vmm_off_by_default() { return false; }   // the gfx103x default is HIP's
 uint64_t vmm_granularity() { return state().ok ? state().gran : 0; }
 
 VmmChunk vmm_chunk_new() {

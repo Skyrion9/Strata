@@ -17,6 +17,10 @@ The engine switches the feature off at start, with one line in its log (`--vram-
 a `--serve` engine, with helper caches on other GPUs (`--peer-device`, an expert-profile tier), or with a segment below
 64 MiB. If the driver offers no virtual memory management the cache is one block **(code)**. Linux HIP also requires
 a single GPU and a successful runtime probe. The opt-in is unavailable on Windows HIP and gfx906.
+**On Linux RX 6000 cards (gfx103x) it also needs `STRATA_HIP_VMM=1`:** HIP virtual memory is off there by default since
+#10100, because ROCm 7.10-7.13 can fault on a write to a chunk after `hipMemUnmap` -> `hipMemMap` (#7884), and the VRAM
+command does exactly that when it gives segments back and maps them again. Without it the log says
+`--vram-elastic is off: HIP virtual memory is off by default on Linux RX 6000 ...` and the cache is one block.
 Without the flag the ordinary cache stays active. On NVIDIA, across a `--layer-split` each card keeps its own segmented
 cache, so by default one call keeps the reserve on every card at once. Pass a `"device"` to select one card.
 
@@ -152,7 +156,8 @@ precedence over `--kv-grow`.
 
 The Linux HIP runtime probe checks allocation granularity, the open-file limit, mapping, a write and VRAM returned
 to the driver. If it fails, the engine disables elastic VRAM. The probe makes no guarantee about other ROCm drivers
-or hardware.
+or hardware. On gfx103x both flags need `STRATA_HIP_VMM=1` (see above); `--kv-grow` then says
+`--kv-grow is off: HIP virtual memory is off by default on Linux RX 6000 ...` without it.
 
 Measured (RTX A6000 as a 24 GB card, reserve 25,264 MiB, Qwen3.8-Flash-Next IQ3_S, 8K context, 5 interleaved pairs, median of 6 x 200 tokens per
 start): reader on the card 8,079 expert slots and 99.7-102.9 tok/s; on demand with the shrinking cache 8,766 slots and 96.8-99.8 tok/s (slower in
