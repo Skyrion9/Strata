@@ -70,6 +70,7 @@ const Api& api() {
 }  // namespace
 
 bool vmm_available() { return api().ok; }
+bool vmm_off_by_default() { return false; }   // only the Linux HIP api() keeps this flag (its gfx103x default)
 uint64_t vmm_granularity() { return api().ok ? api().gran : 0; }
 
 VmmChunk vmm_chunk_new() {
@@ -178,6 +179,7 @@ namespace strata::core {
 namespace {
 struct Api {
     bool ok = false;
+    bool policy_off = false;   // off by hip_vmm_enabled()'s default (Linux gfx103x, #10100), not by the device
     uint64_t gran = 0;
     int dev = -1;
 };
@@ -390,8 +392,22 @@ const Api& api() {
     auto [it, fresh] = cache.try_emplace(dev);
     Api& a = it->second;
     if (fresh) [&] {
-        const char* off = std::getenv("STRATA_HIP_VMM");
-        if (off != nullptr && off[0] == '0') return;
+        // The same rule as main's HIP api() (#10100): STRATA_HIP_VMM=0 off, =1 on, unset: off on Linux gfx103x (RX 6000;
+        // ROCm 7.10-7.13 fault on a write after hipMemUnmap -> hipMemMap, #7884), on elsewhere.
+        const char* env = std::getenv("STRATA_HIP_VMM");
+        hipDeviceProp_t dev_prop{};
+        const char* arch = nullptr;
+        if (hipGetDeviceProperties(&dev_prop, dev) == hipSuccess) arch = dev_prop.gcnArchName;
+        else (void) hipGetLastError();
+        if (!hip_vmm_enabled(arch, true, false, env)) {
+            if (!(env != nullptr && env[0] == '0')) {
+                a.policy_off = true;
+                std::fprintf(stderr, "strata: HIP virtual memory: off by default on Linux %s "
+                                     "(ROCm hipMemUnmap->hipMemMap UTCL2 fault, #7884; set STRATA_HIP_VMM=1 to opt in)\n",
+                             arch != nullptr ? arch : "gfx103x");
+            }
+            return;
+        }
         a.dev = dev;
         int vmm = 0;
         if (hipDeviceGetAttribute(&vmm, hipDeviceAttributeVirtualMemoryManagementSupported, a.dev) != hipSuccess || !vmm) {
@@ -415,6 +431,7 @@ const Api& api() {
 
 bool vmm_available() { return api().ok; }
 uint64_t vmm_granularity() { return api().ok ? api().gran : 0; }
+bool vmm_off_by_default() { return api().policy_off; }
 
 bool vmm_shared_arena_available() {
     const Api& a = api();
@@ -630,6 +647,7 @@ const Api& api() {
 }  // namespace
 
 bool vmm_available() { return api().ok; }
+bool vmm_off_by_default() { return false; }   // only the Linux HIP api() keeps this flag (its gfx103x default)
 uint64_t vmm_granularity() { return api().ok ? api().gran : 0; }
 
 VmmChunk vmm_chunk_new() {
@@ -723,6 +741,7 @@ VmmChunk VmmRange::unmap(int64_t i) {
 
 namespace strata::core {
 bool vmm_available() { return false; }
+bool vmm_off_by_default() { return false; }   // only the Linux HIP api() keeps this flag (its gfx103x default)
 uint64_t vmm_granularity() { return 0; }
 VmmChunk vmm_chunk_new() { return 0; }
 void vmm_chunk_free(VmmChunk) {}

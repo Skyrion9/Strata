@@ -45,6 +45,8 @@ using VmmChunk = unsigned long long;
 
 /// The current device supports it and the entry points resolved.
 bool vmm_available();
+/// Linux HIP: VMM is off only because of hip_vmm_enabled()'s default (gfx103x, #10100), not the device or STRATA_HIP_VMM=0.
+bool vmm_off_by_default();
 /// The chunk size (0 when not available).
 uint64_t vmm_granularity();
 #if defined(STRATA_USE_HIP) && defined(__linux__)

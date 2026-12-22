@@ -9874,7 +9874,10 @@ int main(int argc, char** argv) {
                              false
 #endif
                             );
-            if (asked && !on)
+            if (asked && !on && strata::core::vmm_off_by_default())
+                std::fprintf(stderr, "strata generate: --kv-grow is off: HIP virtual memory is off by default on Linux RX 6000 "
+                                     "(gfx103x) since #10100 (#7884); set STRATA_HIP_VMM=1 to use it\n");
+            else if (asked && !on)
                 std::fprintf(stderr, "strata generate: --kv-grow is off (one GPU, a profile, the whole K/V in VRAM, "
                                      "every expert in RAM, no --batch or --peer-device; "
                                      "with --vram-elastic, supported Linux HIP only)\n");
@@ -12753,6 +12756,9 @@ int main(int argc, char** argv) {
 #if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
 #if defined(STRATA_USE_HIP) && defined(__linux__) && !defined(STRATA_HIP_GFX906)
         if (why == nullptr && multi_gpu) why = "Linux HIP elastic VRAM requires one GPU";
+        if (why == nullptr && strata::core::vmm_off_by_default())
+            why = "HIP virtual memory is off by default on Linux RX 6000 (gfx103x) since #10100 (ROCm UTCL2 fault on a write "
+                  "after hipMemUnmap -> hipMemMap, #7884); set STRATA_HIP_VMM=1 to use it";
         if (why == nullptr && !strata::core::vmm_shared_arena_available())
             why = "the Linux HIP virtual memory probe did not pass";
 #else

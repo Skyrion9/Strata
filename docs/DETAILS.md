@@ -450,7 +450,8 @@ computed on the CPU, so answers keep coming, slower. Nothing resizes on its own.
 caches, `--peer-device` or the resident low-RAM mode. On NVIDIA a layer split still supports per-card reserves.
 
 On supported Linux HIP with both `--kv-grow` and `--vram-elastic`, VRAM borrows from the same region the K/V
-grows into. See [VRAM_ELASTIC.md](VRAM_ELASTIC.md#linux-hip-with---kv-grow).
+grows into. See [VRAM_ELASTIC.md](VRAM_ELASTIC.md#linux-hip-with---kv-grow). On Linux RX 6000 (gfx103x) both need
+`STRATA_HIP_VMM=1`: HIP virtual memory is off there by default (#10100, ROCm fault #7884).
 
 **Keep what the expert cache learned across restarts** (opt-in). `"expert_profile_save": "expert-profile-learned.bin"` saves
 the experts in VRAM, then the counted routing, then the shipped order, on a clean exit and every 10 minutes between
