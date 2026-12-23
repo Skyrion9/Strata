@@ -8717,6 +8717,36 @@ int sm75_down_em(int em0, int64_t cap_groups) {
 int sm75_down_em(int em0, int64_t) { return em0; }
 #endif
 
+#if STRATA_EXP_LAYOUTS && defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+// STRATA_HIP_EXP_STRIDED8 (opt-in, HIP): a strided call (grid_groups 1 .. cap_groups - 1, decode's PCIe call) runs as a full
+// call over cap_groups, so it takes the card's layout (mode 8 under STRATA_RDNA23) instead of being held to mode 0 / EXPDEC.
+// The empty group rows launch and leave at once.  =1: every layer.  =2: only a layer whose gate/up or down EXPDEC does not take
+// (with EXPDEC off: every layer), which keeps the bits (EXPDEC down is not bitwise equal to the plain down; EXPDEC gate/up is).
+// RX 6700 (gfx1031), Qwen4-35B-A3B GSQ-RCO IQ3_XXS, native_expert_bench, cap 8 x T, T 1-4: median -6 % per call, -26 % on the
+// layers EXPDEC does not cover (IQ1_M gate/up, IQ2_XXS / IQ2_XS down), -3 % on the rest.  native_expert_set_mode still wins.
+int hip_exp_strided8_mode() {
+    static const int m = [] {
+        const char* v = std::getenv("STRATA_HIP_EXP_STRIDED8");
+        const int n = v != nullptr && v[0] != '\0' ? std::atoi(v) : 0;
+        if (n == 1 || n == 2) std::fprintf(stderr, "strata: STRATA_HIP_EXP_STRIDED8=%d: strided expert calls run as full calls (%s)\n", n,
+                                           n == 1 ? "every layer" : "only layers EXPDEC does not cover");
+        return n == 1 || n == 2 ? n : 0;
+    }();
+    return m;
+}
+// STRATA_HIP_EXP8_EXPDEC_DOWN=1 (opt-in, HIP, with STRATA_EXPDEC=1 STRATA_EXPDEC_DOWN=1): where the down step would take the mode 7 / 8
+// LDS kernel, a down format EXPDEC covers takes EXPDEC's down instead (it reads the same q8_1 rows the gate/up step wrote).  So mode 8's
+// gate/up and EXPDEC's down in one call.  RX 6700, native_expert_bench, full calls: EXPDEC down 15-29 % faster than mode 8's.
+bool hip_exp8_expdec_down_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_HIP_EXP8_EXPDEC_DOWN");
+        const bool b = v != nullptr && v[0] == '1' && v[1] == '\0';
+        if (b) std::fprintf(stderr, "strata: STRATA_HIP_EXP8_EXPDEC_DOWN=1: mode 7 / 8 calls take EXPDEC's down where it covers the format\n");
+        return b;
+    }();
+    return on;
+}
+#endif
 void native_expert_set_mode(int mode, int phase) {
 #if STRATA_EXP_LAYOUTS
     g_exp_mode = mode;
@@ -9525,6 +9555,13 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                            int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
                            int64_t grid_groups) {
     if (cap_groups <= 0 || cap_entries <= 0) return;
+#if STRATA_EXP_LAYOUTS && defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+    // STRATA_HIP_EXP_STRIDED8 (see hip_exp_strided8_mode): a strided call runs as a full call
+    if (grid_groups > 0 && grid_groups < cap_groups && g_exp_mode < 0) {
+        const int s8 = hip_exp_strided8_mode();
+        if (s8 == 1 || (s8 == 2 && !(expdec_mode() && !g_old_kernels && expdec_gu_ok(L) && expdec_down_ok(L)))) grid_groups = 0;
+    }
+#endif
     strata::dispatch::kernel(strata::dispatch::kExpert, 0, L.gu_type, (int) L.n_embd, (int) L.n_ff, L.d_type);   // BW-MEASURE: one grouped expert call
     if (L.n_ff % 32 != 0) { std::fprintf(stderr, "native_expert_grouped: n_ff %lld\n", (long long) L.n_ff); std::exit(1); }
     // Blackwell sm_120/sm_121 Tensor Core NVFP4 grouped verify (T >= 2, cap_entries > 10):
@@ -10095,7 +10132,13 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                               L.d_type == 16 || L.d_type == 17 || L.d_type == 18 || L.d_type == 21 ||
                               L.d_type == 22 || L.d_type == 23 ||
                               L.d_type == 42 || L.d_type == 40 || (L.d_type == 20 && !gfx1151_exp8(dev_d)));
-    if ((em0d == 7 || em0d == 8) && lds_down_ok) {
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+    // STRATA_HIP_EXP8_EXPDEC_DOWN=1: a covered down format leaves the LDS kernel to EXPDEC's down (below: em0d >= 5 -> kExpFallback 0)
+    const bool exp8_expdec_dn = (em0d == 7 || em0d == 8) && hip_exp8_expdec_down_on() && expdec_mode() && !g_old_kernels && expdec_down_ok(L);
+#else
+    const bool exp8_expdec_dn = false;
+#endif
+    if ((em0d == 7 || em0d == 8) && lds_down_ok && !exp8_expdec_dn) {
         const dim3 gl((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) cap_groups);
         const size_t sh = (size_t) LDS_NT * (size_t) (L.n_ff / 32) * sizeof(block_q8_1);
 #define STRATA_DOWN_LDS_PDL(T) launch_pdl(native_down_lds_kernel<T>, gl, dim3(256), sh, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, (const int32_t*) nullptr)
