@@ -23479,6 +23479,34 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_HIP_GU_COPY16",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/iq_kernels.cu",
+     "line": 8327,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "opt-in",
+   "owner": "",
+   "note": "1 makes the RDNA2/3 fused gate/up kernel (STRATA_RDNA23, IQ types, n_embd 2048) copy its activations 16 bytes at a time. Off by default; the output does not change.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_HIP_HYB_PROF",
    "backends": [
     "hip"
