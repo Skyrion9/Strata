@@ -2360,6 +2360,17 @@ __device__ __forceinline__ void stage_iq2_split(uint32_t* s_buf, const uint64_t*
     }
 }
 
+// stage_iq2_split with 16-byte loads: two codebook entries a load, two words a store (the plain copy where the table is not aligned)
+template<int N>
+__device__ __forceinline__ void stage_iq2_split16(uint32_t* s_buf, const uint64_t* src, int tid, int nthreads) {
+    if (((uintptr_t) src & 15u) != 0 || ((uintptr_t) s_buf & 7u) != 0) { stage_iq2_split<N>(s_buf, src, tid, nthreads); return; }
+    for (int i = tid; i < N / 2; i += nthreads) {
+        const int4 v = ((const int4*) src)[i];
+        ((int2*) s_buf)[i] = make_int2(v.x, v.z);
+        ((int2*) (s_buf + N))[i] = make_int2(v.y, v.w);
+    }
+}
+
 template<int TY, bool STAGE_GRID = kStageIqGrid<TY>>
 __device__ __forceinline__ const uint32_t* stage_iq_grid(uint32_t* s_buf, int tid, int nthreads) {
     if constexpr (!STAGE_GRID) {
@@ -8322,7 +8333,7 @@ __global__ void __launch_bounds__(256, 3) native_gu_iq3s_r97_kernel(
 
 #if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
 // STRATA_HIP_GU_COPY16=1 (opt-in, HIP, with STRATA_RDNA23=1): native_gu_fused_kernel's COPY16 rows for the IQ gate/up types at
-// n_embd 2048.  Not measured yet, so off by default.
+// n_embd 2048.  RX 6700: the kernel 1-4 % faster, no measurable change in tok/s, so off by default.
 bool hip_gu_copy16_on() {
     static const bool on = [] { const char* v = std::getenv("STRATA_HIP_GU_COPY16"); return v != nullptr && v[0] == '1'; }();
     return on;
@@ -8339,7 +8350,8 @@ void hip_gu_copy16_note(int type, const void* x) {
 
 // SKIP_HOT / NV64_SUB16: the NVIDIA paths of owner/gpu-rtxpro6000; SUB16_64: the STRATA_RDNA23 path of owner/gpu-rdna23
 // (only the rdna23_active() launch sets it). Never both in one instantiation.  COPY16 (with SUB16_64): the activations go into
-// LDS with NV64_SUB16's 16-byte copies (STRATA_HIP_GU_COPY16); only the copy changes, so every output is bitwise the same.
+// LDS with NV64_SUB16's 16-byte copies, and so do the IQ2_XS / IQ2_S / IQ3_S codebooks (STRATA_HIP_GU_COPY16; the IQ2_XXS table was
+// slower that way, IQ3_XXS' the same: they keep their copy).  Only the copies change, so every output is bitwise the same.
 template<int TG, int NT = 256, bool SKIP_HOT = false, bool NV64_SUB16 = false, bool SUB16_64 = false, int LNT = LDS_NT, int MAX_CNT = 99999, bool COPY16 = false>
 __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long long* grp_ptr_,
                                                               const int32_t* grp_start_,
@@ -8381,7 +8393,15 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
         const int g0 = (int) blockIdx.y;
         if (grp_start[g0] >= grp_start[g0 + 1]) return;
     }
-    if constexpr (TG == 16) {
+    if constexpr (COPY16 && (TG == 17 || TG == 22)) {
+        stage_iq2_split16<(TG == 17 ? 512 : 1024)>(sgrid, TG == 17 ? iq2xs_grid : iq2s_grid, tid, NT);
+    } else if constexpr (COPY16 && TG == 21 && STRATA_IQ_W32) {
+        if ((((uintptr_t) sgrid | (uintptr_t) iq3s_grid) & 15u) == 0) {
+            for (int i = tid; i < 512 / 4; i += NT) ((int4*) sgrid)[i] = ((const int4*) iq3s_grid)[i];
+        } else {
+            for (int i = tid; i < 512; i += NT) sgrid[i] = iq3s_grid[i];
+        }
+    } else if constexpr (TG == 16) {
         stage_iq2_split<256>(sgrid, iq2xxs_grid, tid, 256);
     } else if constexpr (TG == 17) {
         stage_iq2_split<512>(sgrid, iq2xs_grid, tid, 256);
