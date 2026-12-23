@@ -8320,9 +8320,27 @@ __global__ void __launch_bounds__(256, 3) native_gu_iq3s_r97_kernel(
 
 #endif
 
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+// STRATA_HIP_GU_COPY16=1 (opt-in, HIP, with STRATA_RDNA23=1): native_gu_fused_kernel's COPY16 rows for the IQ gate/up types at
+// n_embd 2048.  Not measured yet, so off by default.
+bool hip_gu_copy16_on() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_HIP_GU_COPY16"); return v != nullptr && v[0] == '1'; }();
+    return on;
+}
+// one line per format, at its first launch: the proof that these kernels run, and that the 16-byte path (not its fallback) can
+void hip_gu_copy16_note(int type, const void* x) {
+    static std::atomic<uint64_t> seen{0};
+    const uint64_t bit = 1ull << (type & 63);
+    if (seen.fetch_or(bit) & bit) return;
+    std::fprintf(stderr, "strata: STRATA_HIP_GU_COPY16=1: gate/up type %d (mode 8) copies its activations 16 bytes at a time (%s)\n", type,
+                 ((uintptr_t) x & 15u) == 0 ? "source aligned" : "source NOT aligned: the 4-byte copy runs");
+}
+#endif
+
 // SKIP_HOT / NV64_SUB16: the NVIDIA paths of owner/gpu-rtxpro6000; SUB16_64: the STRATA_RDNA23 path of owner/gpu-rdna23
-// (only the rdna23_active() launch sets it). Never both in one instantiation.
-template<int TG, int NT = 256, bool SKIP_HOT = false, bool NV64_SUB16 = false, bool SUB16_64 = false, int LNT = LDS_NT, int MAX_CNT = 99999>
+// (only the rdna23_active() launch sets it). Never both in one instantiation.  COPY16 (with SUB16_64): the activations go into
+// LDS with NV64_SUB16's 16-byte copies (STRATA_HIP_GU_COPY16); only the copy changes, so every output is bitwise the same.
+template<int TG, int NT = 256, bool SKIP_HOT = false, bool NV64_SUB16 = false, bool SUB16_64 = false, int LNT = LDS_NT, int MAX_CNT = 99999, bool COPY16 = false>
 __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long long* grp_ptr_,
                                                               const int32_t* grp_start_,
                                                               const int32_t* n_groups_,
@@ -8420,7 +8438,7 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
         for (int j = 0; j < cn; ++j) {
             const int* src = (const int*) (xq + (size_t) ent_tok[c0 + j] * xb);
             int* dst = sx_raw + j * xb * 9;
-            if constexpr (NV64_SUB16 && TG != 40) {
+            if constexpr ((NV64_SUB16 && TG != 40) || COPY16) {
                 // 16-byte copies where both ends allow them (the destination row too: xb * 9 words a row)
                 if ((xb & 3) == 0 && ((uintptr_t) src & 15u) == 0 && ((uintptr_t) dst & 15u) == 0) {
                     const int4* src4 = (const int4*) src;
@@ -9836,6 +9854,15 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
             default: break;
         }
         } else if (strata::core::rdna23_active() || strata::core::r9700_q4_active()) {
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+        const bool copy16 = hip_gu_copy16_on() && L.n_embd == 2048;
+        if (copy16) hip_gu_copy16_note(L.gu_type, X);
+#define STRATA_GU_RDNA_IQ(T) \
+    if (copy16) native_gu_fused_kernel<T, 256, false, false, true, LDS_NT, 99999, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); \
+    else native_gu_fused_kernel<T, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq)
+#else
+#define STRATA_GU_RDNA_IQ(T) native_gu_fused_kernel<T, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq)
+#endif
         switch (L.gu_type) {
             case 8:  native_gu_fused_kernel<8, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
             case 10: native_gu_fused_kernel<10, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
@@ -9845,9 +9872,9 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #ifdef STRATA_Q6K_EXPERTS
             case 14: native_gu_fused_kernel<14, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
 #endif
-            case 16: native_gu_fused_kernel<16, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
-            case 17: native_gu_fused_kernel<17, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
-            case 18: native_gu_fused_kernel<18, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            case 16: STRATA_GU_RDNA_IQ(16); break;
+            case 17: STRATA_GU_RDNA_IQ(17); break;
+            case 18: STRATA_GU_RDNA_IQ(18); break;
             case 19: STRATA_GU_FUSED_PDL(19); break;   // (gate/up type 19 is fused only since owner/gpu-rtxpro6000: its own launch, not the <22> default)
             case 20: native_gu_fused_kernel<20, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
             case 21:
@@ -9859,13 +9886,14 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                     native_gu_wmma_iq3s_r97_kernel<1, 99999><<<gl, 128, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq);
                 } else
 #endif
-                native_gu_fused_kernel<21, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+                STRATA_GU_RDNA_IQ(21); break;
             case 23: native_gu_fused_kernel<23, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
-            case 29: native_gu_fused_kernel<29, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            case 29: STRATA_GU_RDNA_IQ(29); break;
             case 40: native_gu_fused_kernel<40, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
             case 42: native_gu_fused_kernel<42, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
-            default: native_gu_fused_kernel<22, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            default: STRATA_GU_RDNA_IQ(22); break;
         }
+#undef STRATA_GU_RDNA_IQ
         } else {
 #if !defined(__HIPCC__) && !defined(__HIP_PLATFORM_AMD__)
         // iq_sub64_on: the IQ gate/up types' 64-call rows (n_embd 2048) as 16-lane row pairs (NV64_SUB16)
