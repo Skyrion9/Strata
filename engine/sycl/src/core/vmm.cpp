@@ -23,6 +23,14 @@
 #include <mutex>
 
 namespace strata::core {
+
+// The shared range template (vmm.hpp) scopes its calls with HIP's owning-device guard. On SYCL the guard has no device
+// work: ok_ stays true, so the Level Zero path below is unchanged.
+VmmDeviceGuard::VmmDeviceGuard(int device) : device_(device) {}
+VmmDeviceGuard::~VmmDeviceGuard() = default;
+bool VmmDeviceGuard::enter() { return ok_; }
+bool VmmDeviceGuard::finish(bool result) { return result && ok_; }
+
 namespace {
 
 struct L0VmmState {
@@ -95,6 +103,7 @@ const L0VmmState& state() {
 }  // namespace
 
 bool vmm_available() { return state().ok; }
+bool vmm_off_by_default() { return false; }   // the gfx103x default is HIP's
 uint64_t vmm_granularity() { return state().ok ? state().gran : 0; }
 
 VmmChunk vmm_chunk_new() {
