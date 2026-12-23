@@ -63,7 +63,11 @@ int main(int argc, char** argv) {
         std::string t;
         while (std::getline(ss, t, ',')) layers.push_back(std::atoi(t.c_str()));
     }
-    const int G = std::atoi(argv[3]), T = std::atoi(argv[4]), mref = std::atoi(argv[5]), mode = std::atoi(argv[6]);
+    // BENCH_MIX=2,1,1: tokens per expert, one number a group (real routing shares few experts); G and T follow from it
+    std::vector<int> mix;
+    if (const char* m = std::getenv("BENCH_MIX")) { std::stringstream ss(m); std::string v; while (std::getline(ss, v, ',')) mix.push_back(std::atoi(v.c_str())); }
+    if (mix.empty()) mix.assign((size_t) std::atoi(argv[3]), std::atoi(argv[4]));
+    const int G = (int) mix.size(), T = *std::max_element(mix.begin(), mix.end()), mref = std::atoi(argv[5]), mode = std::atoi(argv[6]);
     const int iters = argc > 7 ? std::atoi(argv[7]) : 200;
     const int NTOK = 8;
     if (T < 1 || T > NTOK || G < 1) { std::fprintf(stderr, "tokens 1..8, groups >= 1\n"); return 2; }
@@ -107,7 +111,8 @@ int main(int argc, char** argv) {
         std::normal_distribution<float> nd(0.f, 1.f);
         std::vector<float> x((size_t) NTOK * H);
         for (auto& v : x) v = nd(rng);
-        const int NE = G * T;
+        int NE = 0;
+        for (int v : mix) NE += v;
         // BENCH_CAP=n: the launch is sized for n possible groups (the engine passes n_tokens * K), G of them real: what the empty block rows cost
         const int CAP = std::getenv("BENCH_CAP") ? std::max(G, std::atoi(std::getenv("BENCH_CAP"))) : G, CAPE = std::max(NE, CAP);
         std::vector<unsigned long long> ptr(G);
@@ -128,13 +133,10 @@ int main(int argc, char** argv) {
         cudaMalloc((void**) &dn, 4);
         cudaMalloc((void**) &ddst, (size_t) NE * 4);
         cudaMalloc((void**) &dtok, (size_t) NE * 4);
-        for (int g = 0; g < G; ++g) {
+        for (int g = 0, e = 0; g < G; ++g) {
             ptr[g] = (unsigned long long) (dblob + (size_t) g * f.bytes);
-            start[g] = g * T;
-            for (int j = 0; j < T; ++j) {
-                dst[g * T + j] = g * T + j;
-                tok[g * T + j] = (g * 3 + j) % NTOK;
-            }
+            start[g] = e;
+            for (int j = 0; j < mix[g]; ++j, ++e) { dst[e] = e; tok[e] = (g * 3 + j) % NTOK; }
         }
         start[G] = NE;
         cudaMemcpy(dblob, blobs.data(), blobs.size(), cudaMemcpyHostToDevice);
