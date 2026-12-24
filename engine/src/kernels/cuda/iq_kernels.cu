@@ -5150,6 +5150,22 @@ bool expdec_gu(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cuda
                const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X, float* gate,
                float* up) {
     if (!expdec_mode() || g_old_kernels) return false;
+    // STRATA_EXPDEC_GU_TYPES=18,21 (opt-in): EXPDEC's gate/up only for these ggml types; the others run the plain gate/up kernels
+    // (bitwise the same) and keep EXPDEC's down.  RX 6700, q4_lite, native_expert_bench: EXPDEC gate/up was 15-30 % slower than
+    // plain on IQ2_XXS / IQ2_XS / IQ2_S at 2-4 tokens and about even at 1; IQ3_S / IQ3_XXS about even.
+    static const uint64_t gu_types = []() -> uint64_t {
+        const char* v = std::getenv("STRATA_EXPDEC_GU_TYPES");
+        if (v == nullptr || v[0] == '\0') return ~0ull;
+        uint64_t m = 0;
+        for (const char* p = v; *p;) {
+            const int t = std::atoi(p);
+            if (t >= 0 && t < 64) m |= 1ull << t;
+            while (*p && *p != ',') ++p;
+            if (*p) ++p;
+        }
+        return m;
+    }();
+    if (L.gu_type >= 0 && L.gu_type < 64 && !((gu_types >> L.gu_type) & 1)) return false;
     if (!expdec_gu_ok(L)) { expdec_note(L, true, false, s, gy, cap_groups); return false; }
     expdec_note(L, true, true, s, gy, cap_groups);
     switch (L.gu_type) {

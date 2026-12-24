@@ -30,6 +30,12 @@ Q2_0 at n_ff 640; IQ4_NL with `STRATA_EXPDEC_D20=1`) instead:
 - gate/up `__launch_bounds__(256, STRATA_EXPDEC_MINB)`, default 4 (up to 64 registers, 4 blocks per SM like the
   default kernels; `2` allows 128).
 
+`STRATA_EXPDEC_GU_TYPES=18,21` (opt-in) limits EXPDEC's gate/up to the listed ggml types; the others run the plain gate/up
+kernels (the same bits) and keep EXPDEC's down. On an RX 6700 (gfx1031, q4_lite 2048 x 512, `native_expert_bench`)
+EXPDEC's gate/up was 15-30 % slower than the plain kernels on IQ2_XXS / IQ2_XS / IQ2_S at 2-4 tokens and about even at
+one token; with `=18,21` decode-shaped calls were 1 % faster (median), 4 % with `STRATA_EXPDEC_R=2 STRATA_EXPDEC_DRB=128
+STRATA_EXPDEC_MINBLK=400`, never 5 % slower.
+
 Formats outside the list keep the default kernel for that role; `STRATA_OLD_IQ_MMVQ=1` turns EXPDEC off as it turns
 the multi kernels off. The `Q2_0` down projection is controlled by `STRATA_EXPDEC_DOWN`: on `gfx12` (RDNA4) it defaults
 to `1` (`STRATA_EXPDEC_DOWN=0` disables it); on CUDA and other HIP targets it defaults to `0` (`STRATA_EXPDEC_DOWN=1`

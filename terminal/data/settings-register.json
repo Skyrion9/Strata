@@ -13531,6 +13531,36 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_EXPDEC_GU_TYPES",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/iq_kernels.cu",
+     "line": 5157,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/EXPERTDEC.md:33"
+   ],
+   "status": "opt-in",
+   "owner": "",
+   "note": "With STRATA_EXPDEC=1: a comma list of ggml types whose gate/up takes EXPDEC's kernel; the others run the plain gate/up kernels (bitwise the same) and keep EXPDEC's down. [docs/EXPERTDEC.md]",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_EXPDEC_MINB",
    "backends": [
     "cuda-hip"
