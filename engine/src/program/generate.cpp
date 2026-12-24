@@ -4324,6 +4324,18 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata trace: kfd quiet: GPU_PINNED_MIN_XFER_SIZE=%s (pageable copies staged by the runtime)\n", v);
         }
     }
+    {   // --vram-elastic / --kv-grow on Linux HIP: two hardware queues by default.  With another program holding VRAM while the K/V
+        // grows, the run stalled 3 of 3 times with the runtime's default queues and passed 3 of 3 with GPU_MAX_HW_QUEUES=2 (RX 6700,
+        // 2026-12-24; the same workaround as #7242's prompt stall).  The flags are read from argv here: HIP is not up yet and the
+        // runtime reads the variable once, at its start.  A GPU_MAX_HW_QUEUES the caller set always wins.
+        bool elastic = false;
+        for (int i = 1; i < argc; ++i)
+            if (std::strcmp(argv[i], "--vram-elastic") == 0 || std::strcmp(argv[i], "--kv-grow") == 0) elastic = true;
+        if (elastic && std::getenv("GPU_MAX_HW_QUEUES") == nullptr) {
+            setenv("GPU_MAX_HW_QUEUES", "2", 0);
+            std::fprintf(stderr, "strata: --vram-elastic / --kv-grow: GPU_MAX_HW_QUEUES=2 (set it yourself to choose another value)\n");
+        }
+    }
     {   // #5060: a package built against a kpack ROCm carries rocBLAS's device code in <exe folder>/kpack; point the kpack loader at it
         // (kpack_path.hpp).  No such folder (every release package) = nothing set; a value the caller set wins.
         const std::string kp = strata::core::kpack_path::apply(strata::core::kpack_path::exe_dir());

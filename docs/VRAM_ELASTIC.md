@@ -159,6 +159,11 @@ to the driver. If it fails, the engine disables elastic VRAM. The probe makes no
 or hardware. On gfx103x both flags need `STRATA_HIP_VMM=1` (see above); `--kv-grow` then says
 `--kv-grow is off: HIP virtual memory is off by default on Linux RX 6000 ...` without it.
 
+With `--vram-elastic` or `--kv-grow` on Linux HIP, the engine sets `GPU_MAX_HW_QUEUES=2` unless you set it yourself. On an
+RX 6700 10 GB with another program holding 3 GiB of VRAM while the K/V grew (a 75,954-token prompt, 57,344 to 81,920 cells),
+the run stalled 3 of 3 times with ROCm's default queues and finished 3 of 3 times with two. It is the same workaround as
+#7242's prompt stall.
+
 Measured (RTX A6000 as a 24 GB card, reserve 25,264 MiB, Qwen3.8-Flash-Next IQ3_S, 8K context, 5 interleaved pairs, median of 6 x 200 tokens per
 start): reader on the card 8,079 expert slots and 99.7-102.9 tok/s; on demand with the shrinking cache 8,766 slots and 96.8-99.8 tok/s (slower in
 4 pairs of 5, median ratio 0.978), so the shrinking cache is not the default. On demand inside a 2,048 MiB reserve (the default): 20,623 slots against
